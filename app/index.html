@@ -515,7 +515,7 @@ body{background:var(--bg);color:var(--text);font-family:'DM Sans',sans-serif;min
     <div class="setting-section-title">🔗 Share Collection</div>
     <div class="setting-box">
       <div class="setting-desc">Send your collection with photos as a read-only link. No GitHub account or token is needed. Your costs and private notes are never shared.</div>
-      <div class="setting-hint" style="margin-bottom:10px">Sharing uses the invitation already activated in CardVault Pilot on this browser. If missing, open Pilot and activate your invitation first. Each link expires after 30 days. Anyone with your link can see the included cards and estimated values.</div>
+      <div class="setting-hint" style="margin-bottom:10px">Sharing is enabled once per browser with your CardVault access code. If the code is already saved here, no additional setup is required. Each link expires after 30 days. Anyone with your link can see the included cards and estimated values.</div>
       <button class="btn btn-primary" style="margin:0;width:100%" onclick="openShareModal()">🔗 Share My Collection</button>
     </div>
   </div>
@@ -2306,18 +2306,48 @@ function openShareModal(){ openModal('modal-share'); }
 // Shared view card data — stored so modal can access it
 let _sharedCards = [];
 
+function cvSafeSharedImage(src){
+  if(typeof src!=='string')return '';
+  const value=src.trim();
+  if(value.length<=15000000 && /^data:image\/(?:jpeg|png|webp|gif);base64,[A-Za-z0-9+/]+={0,2}$/i.test(value))return value;
+  if(value.length<=2048 && /^https:\/\/[^\s"'<>]+$/i.test(value))return safe(value);
+  if(value.length<=2048 && /^blob:https?:\/\/[^\s"'<>]+$/i.test(value))return safe(value);
+  return '';
+}
+function cvValidateSharedCollection(rows){
+  if(!Array.isArray(rows)||rows.length>2500)throw Error('Invalid or oversized shared collection');
+  const str=(v,n=180)=>typeof v==='string'?v.slice(0,n):'';
+  return rows.map(item=>{
+    if(!item||typeof item!=='object'||Array.isArray(item))throw Error('Invalid shared card');
+    const card={
+      player:str(item.player),year:str(item.year,20),sport:str(item.sport,40),
+      team:str(item.team),set:str(item.set),cardNum:str(item.cardNum,40),
+      variation:str(item.variation),condition:str(item.condition,40),
+      grade:str(item.grade,40),certNumber:str(item.certNumber,40),printRun:str(item.printRun,40)
+    };
+    const id=Number(item.id);
+    card.id=Number.isSafeInteger(id)&&id>=0?id:0;
+    const value=Number(item.value);
+    if(item.value!==undefined&&item.value!==null&&item.value!==''&&Number.isFinite(value)&&value>=0&&value<=100000000)card.value=value;
+    if(typeof item.photo==='string'&&item.photo.length<=220000&&cvSafeSharedImage(item.photo))card.photo=item.photo;
+    return card;
+  });
+}
+
+
 function openSharedCard(idx) {
   const c = _sharedCards[idx];
   if(!c) return;
-  const hasPhoto = c.photo && c.photo !== '[photo]';
-  const meta = [c.year, safe(c.team), safe(c.set)].filter(Boolean).join(' · ');
+  const photo=cvSafeSharedImage(c.photo);
+  const hasPhoto = !!photo;
+  const meta = [safe(c.year), safe(c.team), safe(c.set)].filter(Boolean).join(' · ');
   const variation = c.variation ? `<div style="font-size:13px;color:var(--gold);margin-bottom:8px">${safe(c.variation)}</div>` : '';
-  const printRun = c.printRun ? `<div style="font-size:12px;color:var(--muted);margin-bottom:4px">Print Run: /${c.printRun}</div>` : '';
+  const printRun = c.printRun ? `<div style="font-size:12px;color:var(--muted);margin-bottom:4px">Print Run: /${safe(c.printRun)}</div>` : '';
   const grade = c.grade ? `<div style="font-size:12px;color:var(--muted);margin-bottom:4px">Grade: ${safe(c.grade)}${c.certNumber?' · Cert #'+safe(c.certNumber):''}</div>` : '';
   const cond = !c.grade && c.condition ? `<div style="font-size:12px;color:var(--muted);margin-bottom:4px">Condition: ${safe(c.condition)}</div>` : '';
   const notes = c.notes ? `<div style="font-size:12px;color:var(--text2);margin-top:8px;padding-top:8px;border-top:1px solid var(--border)">${safe(c.notes)}</div>` : '';
   se('shared-modal-body').innerHTML = `
-    ${hasPhoto ? `<div style="width:100%;background:#000;max-height:320px;overflow:hidden;display:flex;align-items:center;justify-content:center;"><img src="${c.photo}" style="width:100%;max-height:320px;object-fit:contain;"></div>` : `<div style="width:100%;height:160px;background:var(--bg3);display:flex;align-items:center;justify-content:center;font-size:56px">${sportEmoji(c.sport)}</div>`}
+    ${hasPhoto ? `<div style="width:100%;background:#000;max-height:320px;overflow:hidden;display:flex;align-items:center;justify-content:center;"><img src="${photo}" style="width:100%;max-height:320px;object-fit:contain;"></div>` : `<div style="width:100%;height:160px;background:var(--bg3);display:flex;align-items:center;justify-content:center;font-size:56px">${sportEmoji(c.sport)}</div>`}
     <div style="padding:16px">
       <div style="font-size:20px;font-weight:700;margin-bottom:4px">${safe(c.player)}</div>
       <div style="font-size:12px;color:var(--muted);margin-bottom:12px">${meta}</div>
@@ -2341,15 +2371,16 @@ function _renderSharedCards(cards) {
   const total = cards.reduce((s,c)=>s+(c.value||0),0);
   se('shared-body').innerHTML = `<div style="margin-bottom:16px;font-size:13px;color:var(--text2)">${cards.length} cards · <span style="color:var(--muted)">Tap a card for details</span></div>`
     + cards.map((c,i)=>{
-      const hasPhoto = c.photo && c.photo !== '[photo]';
+      const photo=cvSafeSharedImage(c.photo);
+      const hasPhoto = !!photo;
       const thumb = hasPhoto
-        ? `<img src="${c.photo}" alt="" style="width:100%;height:100%;object-fit:cover;">`
+        ? `<img src="${photo}" alt="" style="width:100%;height:100%;object-fit:cover;">`
         : `<span style="font-size:24px">${sportEmoji(c.sport)}</span>`;
-      const meta = [c.year,safe(c.set),safe(c.variation)].filter(Boolean).join(' · ');
+      const meta = [safe(c.year),safe(c.set),safe(c.variation)].filter(Boolean).join(' · ');
       return `<div class="card-item" style="cursor:pointer" onclick="openSharedCard(${i})">
         <div class="card-thumb" style="${hasPhoto?'padding:0;overflow:hidden;':'display:flex;align-items:center;justify-content:center;'}">${thumb}</div>
         <div class="card-body"><div class="card-name">${safe(c.player)}</div><div class="card-meta">${meta||'—'}</div>
-        <div class="card-tags"><span class="tag tag-sport">${sportEmoji(c.sport)} ${c.sport}</span>${c.grade?`<span class="tag tag-grade">${safe(c.grade)}</span>`:`<span class="tag tag-cond">${safe(c.condition)}</span>`}${c.printRun?`<span class="tag tag-print">/${c.printRun}</span>`:''}</div></div>
+        <div class="card-tags"><span class="tag tag-sport">${sportEmoji(c.sport)} ${safe(c.sport)}</span>${c.grade?`<span class="tag tag-grade">${safe(c.grade)}</span>`:`<span class="tag tag-cond">${safe(c.condition)}</span>`}${c.printRun?`<span class="tag tag-print">/${safe(c.printRun)}</span>`:''}</div></div>
         <div class="card-prices">${c.value!=null?`<div class="price-val">${fmt(c.value)}</div>`:""}<div style="font-size:10px;color:var(--muted);margin-top:2px">tap ›</div></div>
       </div>`;
     }).join('');
@@ -2358,7 +2389,7 @@ function _renderSharedCards(cards) {
 function _sharedError(msg) {
   se('main-app').style.display='none';
   se('shared-view').style.display='block';
-  se('shared-body').innerHTML=`<div style="color:var(--red);padding:20px;text-align:center">⚠️ ${msg}</div>`;
+  se('shared-body').textContent='⚠️ '+String(msg||'Could not load shared collection');
 }
 
 // Compress a photo to target size (bytes) for sharing
@@ -2431,13 +2462,38 @@ ${rows}
 </body></html>`;
 }
 
+
+function cvMainShareAccessCode(){
+  const code=(localStorage.getItem('cv_main_share_access')||localStorage.getItem('cv_pilot_invite')||'').trim().toUpperCase();
+  return /^CV-[A-F0-9]{32}$/.test(code)?code:'';
+}
+function cvMainShareRequestAccess(retry){
+  const body=se('share-body');body.replaceChildren();
+  const intro=document.createElement('p');
+  intro.className='form-hint';
+  intro.style.marginBottom='12px';
+  intro.textContent='Enter your CardVault sharing access code once to create private read-only links. Your existing invitation code works here; there is no need to open the pilot.';
+  const input=document.createElement('input');
+  input.type='password';input.autocomplete='off';input.className='form-input';input.placeholder='CV-…';
+  input.setAttribute('aria-label','CardVault sharing access code');
+  const save=document.createElement('button');
+  save.className='btn btn-primary';save.textContent='Save Access & Continue';
+  save.onclick=()=>{
+    const code=input.value.trim().toUpperCase();
+    if(!/^CV-[A-F0-9]{32}$/.test(code)){toast('Enter a valid CardVault access code','error');return;}
+    localStorage.setItem('cv_main_share_access',code);
+    retry();
+  };
+  const back=document.createElement('button');
+  back.className='btn btn-secondary';back.textContent='Back to Share Options';
+  back.onclick=()=>{if(typeof cvxRenderShareMenu==='function')cvxRenderShareMenu();else closeModal('modal-share');};
+  body.append(intro,input,save,back);
+}
+
 async function generateShareLink(){
-  const code=(localStorage.getItem('cv_pilot_invite')||'').trim().toUpperCase();
+  const code=cvMainShareAccessCode();
   const body=se('share-body');
-  if(!/^CV-[A-F0-9]{32}$/.test(code)){
-    body.textContent='Open CardVault Pilot in this browser and activate your invitation once to enable sharing. Your main collection stays separate.';
-    return;
-  }
+  if(!code){cvMainShareRequestAccess(generateShareLink);return;}
   if(!inventory.length){body.textContent='Add at least one card before creating a share link.';return;}
   body.textContent='Preparing photos for your read-only link…';
   try{
@@ -2505,10 +2561,10 @@ async function checkSharedView(){
     const rawRes = await fetch(fileInfo.raw_url);
     if(!rawRes.ok) throw new Error('Could not fetch collection data');
     const cards = await rawRes.json();
-    _renderSharedCards(Array.isArray(cards) ? cards : []);
+    _renderSharedCards(cvValidateSharedCollection(cards));
     return true;
   } catch(e) {
-    _sharedError('Could not load shared collection.<br><small style="color:var(--muted)">' + e.message + '</small>');
+    _sharedError('Could not load shared collection: '+e.message);
     return false;
   }
 }
