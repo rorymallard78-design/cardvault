@@ -514,15 +514,9 @@ body{background:var(--bg);color:var(--text);font-family:'DM Sans',sans-serif;min
   <div class="setting-section">
     <div class="setting-section-title">🔗 Share Collection</div>
     <div class="setting-box">
-      <div class="setting-desc">Generates a short link that works in any text message, including iPhone. Uses your existing GitHub account — no new signup.</div>
-      <div class="setting-hint" style="margin-bottom:10px"><strong>One-time setup:</strong> github.com → your profile photo → Settings → Developer settings → Personal access tokens → Tokens (classic) → Generate new token → check only <strong style="color:var(--gold)">gist</strong> → copy it.</div>
-      <div class="form-group"><label class="form-label">GitHub Token</label><input class="form-input" id="gist-input" type="password" placeholder="ghp_..."></div>
-      <div style="display:flex;gap:8px;margin-bottom:10px">
-        <button class="btn btn-primary" style="margin:0;flex:1;padding:11px" onclick="saveKey('gist')">Save Token</button>
-        <button class="btn btn-secondary" style="margin:0;padding:11px 14px" onclick="clearKey('gist')">Clear</button>
-      </div>
-      <div id="gist-status" style="margin-bottom:12px"></div>
-      <button class="btn btn-primary" style="margin:0;width:100%" onclick="openShareModal()">🔗 Generate Share Link</button>
+      <div class="setting-desc">Send your collection with photos as a read-only link. No GitHub account or token is needed. Your costs and private notes are never shared.</div>
+      <div class="setting-hint" style="margin-bottom:10px">Sharing requires an active CardVault Pilot invitation. Each link expires after 30 days. Anyone with your link can see the included cards and estimated values.</div>
+      <button class="btn btn-primary" style="margin:0;width:100%" onclick="openShareModal()">🔗 Share My Collection</button>
     </div>
   </div>
 
@@ -834,7 +828,7 @@ body{background:var(--bg);color:var(--text);font-family:'DM Sans',sans-serif;min
       <button class="sheet-close" onclick="closeModal('modal-share')">✕</button>
     </div>
     <div class="sheet-body" id="share-body">
-      <div style="font-size:13px;color:var(--text2);margin-bottom:16px;">Generate a read-only link. Purchase prices are hidden from viewers.</div>
+      <div style="font-size:13px;color:var(--text2);margin-bottom:16px;">Create a link that anyone can open to browse your cards and photos. Purchase costs and private notes are hidden. Links expire after 30 days.</div>
       <button class="btn btn-primary" onclick="generateShareLink()">🔗 Generate Link</button>
     </div>
   </div>
@@ -1227,7 +1221,7 @@ function showPage(name) {
     renderInsights();
   }
   if(name==='settings') {
-    ['ai','psa','gist'].forEach(updateKeyStatus);
+    ['ai','psa'].forEach(updateKeyStatus);
     document.getElementById('s-card-count').textContent = inventory.length;
     document.getElementById('s-sold-count').textContent = soldHistory.length;
   }
@@ -2420,65 +2414,39 @@ ${rows}
 }
 
 async function generateShareLink(){
-  const token = getKey('gist');
-  if(!token){
-    se('share-body').innerHTML=`<div style="padding:16px;text-align:center">
-      <div style="font-size:15px;font-weight:600;margin-bottom:8px">🔑 GitHub Token Required</div>
-      <div style="font-size:13px;color:var(--text2);margin-bottom:12px">Add your GitHub token in Settings to generate share links that work in any text message.</div>
-      <button class="btn btn-primary" onclick="closeModal('modal-share');showPage('settings')">Go to Settings →</button>
-    </div>`;
+  const code=(localStorage.getItem('cv_pilot_invite')||'').trim().toUpperCase();
+  const body=se('share-body');
+  if(!/^CV-[A-F0-9]{32}$/.test(code)){
+    body.textContent='Open Settings and activate your CardVault Pilot invitation before sharing.';
     return;
   }
-  se('share-body').innerHTML='<div style="text-align:center;padding:24px;color:var(--muted)">Compressing photos…<br><small>This takes a few seconds</small></div>';
-  try {
-    // Compress photos to ~40KB each before uploading
-    const TARGET = 40 * 1024;
-    const snapshot = await Promise.all(inventory.map(async c => {
-      const card = {id:c.id,player:c.player,sport:c.sport,year:c.year,team:c.team,set:c.set,cardNum:c.cardNum,variation:c.variation,printRun:c.printRun,condition:c.condition,grade:c.grade,certNumber:c.certNumber,value:c.value,photo:c.photo};
-      if(card.photo && card.photo.startsWith('data:') && card.photo.length * 0.75 > TARGET) {
-        card.photo = await _compressForShare(card.photo, TARGET);
-      }
+  if(!inventory.length){body.textContent='Add at least one card before creating a share link.';return;}
+  body.textContent='Preparing photos for your read-only link…';
+  try{
+    const TARGET=24000;
+    const cards=await Promise.all(inventory.map(async c=>{
+      const card={id:c.id,player:c.player,sport:c.sport,year:c.year,team:c.team,set:c.set,cardNum:c.cardNum,variation:c.variation,printRun:c.printRun,condition:c.condition,grade:c.grade,certNumber:c.certNumber,value:c.value,photo:c.photo};
+      if(card.photo&&card.photo.startsWith('data:'))card.photo=await _compressForShare(card.photo,TARGET);
       return card;
     }));
-
-    se('share-body').innerHTML='<div style="text-align:center;padding:24px;color:var(--muted)">Uploading to GitHub…<br><small>Almost done</small></div>';
-
-    const res = await fetch('https://api.github.com/gists', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Accept': 'application/vnd.github+json',
-        'Authorization': 'Bearer ' + token
-      },
-      body: JSON.stringify({
-        description: 'CardVault shared collection',
-        public: false,
-        files: { 'collection.json': { content: JSON.stringify(snapshot) } }
-      })
+    body.textContent='Creating secure sharing link…';
+    const response=await fetch('https://cardvault-pilot.rory-mallard78-0f9.workers.dev/v1/shares',{
+      method:'POST',
+      headers:{'Content-Type':'application/json','X-CardVault-Invite':code},
+      body:JSON.stringify({cards})
     });
-
-    if(!res.ok){
-      const err = await res.json().catch(()=>({}));
-      throw new Error(err.message || 'GitHub error ' + res.status);
-    }
-
-    const data = await res.json();
-    const gistId = data.id;
-    const base = window.location.protocol + '//' + window.location.host + window.location.pathname.replace(/\/+$/, '');
-    const shareUrl = base + '?gist=' + gistId;
-    const escaped = shareUrl.replace(/'/g,"\\'");
-
-    se('share-body').innerHTML=`
-      <div style="font-size:13px;color:var(--text2);margin-bottom:8px">Your collection is ready to share — <strong>${snapshot.length} cards</strong> with photos.</div>
-      <div style="font-size:11px;color:var(--green);margin-bottom:10px;font-weight:500">✅ ${shareUrl.length} chars — works in any text message</div>
-      <div style="background:var(--bg3);border:1px solid var(--border);border-radius:var(--radius-sm);padding:12px;font-family:'DM Mono',monospace;font-size:13px;color:var(--text2);word-break:break-all;margin-bottom:12px">${shareUrl}</div>
-      <div style="display:flex;gap:8px">
-        <button class="btn btn-primary" style="flex:1;padding:13px" onclick="navigator.clipboard.writeText('${escaped}').then(()=>toast('✅ Copied!','success'))">📋 Copy Link</button>
-        <button class="btn" style="flex:1;padding:13px" onclick="if(navigator.share)navigator.share({url:'${escaped}',title:'My Card Collection'}).catch(()=>{})">↑ Share</button>
-      </div>`;
-  } catch(e) {
-    se('share-body').innerHTML=`<div style="color:var(--red);padding:12px">⚠️ ${e.message}<br><small style="color:var(--muted)">Check your GitHub token in Settings.</small></div>`;
-  }
+    const data=await response.json().catch(()=>({}));
+    if(!response.ok||!data.ok)throw Error(data.error||'Could not share collection');
+    const base=location.origin+location.pathname.replace(/\\/+$/,'');
+    const url=base+'?share='+data.id;
+    body.replaceChildren();
+    const para=document.createElement('p');para.textContent='Your read-only link includes '+data.cards+' cards. It expires after 30 days. Purchase costs and private notes are excluded.';
+    const value=document.createElement('div');value.textContent=url;value.style.cssText='overflow-wrap:anywhere;background:var(--bg3);padding:12px;border-radius:8px;font-size:12px;margin:12px 0';
+    const controls=document.createElement('div');controls.style.cssText='display:flex;gap:8px';
+    const copy=document.createElement('button');copy.className='btn btn-primary';copy.textContent='📋 Copy Link';copy.style.flex='1';copy.addEventListener('click',()=>navigator.clipboard.writeText(url).then(()=>toast('Link copied!','success')).catch(()=>toast('Copy the link displayed above','error')));
+    const send=document.createElement('button');send.className='btn btn-secondary';send.textContent='↑ Share';send.style.flex='1';send.addEventListener('click',()=>{if(navigator.share)navigator.share({url,title:'CardVault Collection'}).catch(()=>{});else navigator.clipboard.writeText(url).then(()=>toast('Link copied!','success')).catch(()=>toast('Copy the displayed link','error'));});
+    controls.append(copy,send);body.append(para,value,controls);
+  }catch(e){body.textContent='Sharing unavailable: '+e.message;}
 }
 
 // Shared Gist links are untrusted external JSON, not full CardVault backups.
@@ -2508,6 +2476,20 @@ async function checkSharedView(){
   function getParam(str, key) {
     const idx = str.indexOf(key+'=');
     return idx===-1 ? null : str.slice(idx+key.length+1).split('&')[0] || null;
+  }
+  const shareId = new URLSearchParams(window.location.search).get('share');
+  if(shareId){
+    se('main-app').style.display='none';
+    se('shared-view').style.display='block';
+    se('shared-body').textContent='Loading collection…';
+    try{
+      if(!/^[a-f0-9]{32}$/.test(shareId))throw Error('Invalid collection link');
+      const res=await fetch('https://cardvault-pilot.rory-mallard78-0f9.workers.dev/v1/shares/'+shareId,{cache:'no-store'});
+      const data=await res.json().catch(()=>({}));
+      if(!res.ok||!data.ok)throw Error(data.error||'Collection unavailable');
+      _renderSharedCards(cvValidateSharedCollection(data.cards));
+    }catch(e){_sharedError(e.message);}
+    return true;
   }
   const gistId = getParam(window.location.search,'gist') || getParam(window.location.hash||'','gist');
   if(!gistId) return false;
