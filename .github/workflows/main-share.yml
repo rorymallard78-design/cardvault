@@ -7,6 +7,8 @@ on:
       - 'app/cv-features.js'
       - 'tests/main-selective-share-check.mjs'
       - 'tests/main-share-check.mjs'
+      - 'app/cv-features.js'
+      - 'tests/main-selective-share-check.mjs'
       - '.github/workflows/main-share.yml'
   pull_request:
     paths:
@@ -25,4 +27,5 @@ jobs:
         with:
           node-version: '24'
       - run: node tests/main-share-check.mjs
+      - run: node tests/main-selective-share-check.mjs
       - run: node tests/main-selective-share-check.mjs
