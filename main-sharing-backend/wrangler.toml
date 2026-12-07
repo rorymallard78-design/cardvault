@@ -1,0 +1,11 @@
+name = "cardvault-main-sharing"
+main = "src/index.js"
+compatibility_date = "2026-10-01"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "cardvault-main-sharing"
+database_id = "67b5b52e-b475-4724-a160-6c3d9a4e3a2b"
+
+[triggers]
+crons = ["17 * * * *"]
