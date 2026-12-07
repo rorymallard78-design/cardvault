@@ -322,22 +322,37 @@ function cvxEndPreview(){
 }
 
 async function cvxGenerateShare(){
- const cards=cvxShareCards(),token=getKey('gist');
+ const cards=cvxShareCards();
  if(!cards.length){toast('No cards in this selection','error');return;}
- if(!token){toast('Add your GitHub Gist token in Settings first','error');return;}
+ const invite=(localStorage.getItem('cv_pilot_invite')||'').trim().toUpperCase();
+ if(!/^CV-[A-F0-9]{32}$/.test(invite)){
+  toast('Activate your Pilot invitation once in this browser to enable sharing','error');
+  se('share-body').innerHTML='<p class="cvx-mini">Sharing uses your CardVault Pilot invitation. Open Pilot in this same Chrome browser, activate your invitation once, then return here. Your regular collection will not move.</p><button class="btn btn-secondary" onclick="cvxRenderShareMenu()">← Back to Share Options</button>';
+  return;
+ }
  const prices=CVX.sharePrices;
  se('share-body').innerHTML='<div class="market-empty">Preparing '+cards.length+' cards and photos…</div>';
  try{
   const snapshot=await Promise.all(cvxShareSnapshot(cards,prices).map(async card=>{
-   if(card.photo)card.photo=await _compressForShare(card.photo,40*1024);
+   if(card.photo)card.photo=await _compressForShare(card.photo,24*1024);
    return card;
   }));
-  const r=await fetch('https://api.github.com/gists',{method:'POST',headers:{'Content-Type':'application/json','Accept':'application/vnd.github+json','Authorization':'Bearer '+token},body:JSON.stringify({description:'CardVault shared collection',public:false,files:{'collection.json':{content:JSON.stringify(snapshot)}}})});
-  if(!r.ok)throw new Error('GitHub '+r.status+' '+(await r.text()).slice(0,150));
-  const g=await r.json(),url=location.origin+location.pathname+'?gist='+encodeURIComponent(g.id);
-  se('share-body').innerHTML='<div style="font-size:13px;color:var(--green);margin-bottom:10px">✅ Ready: '+snapshot.length+' cards</div><textarea id="cvx-share-link" class="form-input" rows="3" readonly></textarea><button class="btn btn-primary" onclick="copyText(se(\'cvx-share-link\').value).then(()=>toast(\'Link copied\',\'success\'))">Copy Link</button><button class="btn btn-secondary" onclick="cvxRenderShareMenu()">New Share</button>';
+  const r=await fetch('https://cardvault-pilot.rory-mallard78-0f9.workers.dev/v1/shares',{
+   method:'POST',
+   headers:{'Content-Type':'application/json','X-CardVault-Invite':invite},
+   body:JSON.stringify({cards:snapshot})
+  });
+  const result=await r.json().catch(()=>({}));
+  if(!r.ok||!result.ok)throw new Error(result.error||'Sharing service unavailable');
+  const url=location.origin+location.pathname+'?share='+result.id;
+  se('share-body').innerHTML='<div style="font-size:13px;color:var(--green);margin-bottom:10px">✓ Ready: '+snapshot.length+' cards · read-only link valid for 30 days</div><div class="cvx-mini">Only the selected cards are included. Individual values '+(prices?'are visible':'are hidden')+'; purchase costs and notes are never shared.</div><textarea id="cvx-share-link" class="form-input" rows="3" readonly></textarea><button class="btn btn-primary" onclick="copyText(se(\'cvx-share-link\').value).then(()=>toast(\'Link copied\',\'success\'))">Copy Link</button><button class="btn btn-secondary" onclick="cvxRenderShareMenu()">New Share</button>';
   se('cvx-share-link').value=url;
- }catch(e){se('share-body').textContent='Share failed: '+e.message;}
+ }catch(e){
+  const body=se('share-body');body.replaceChildren();
+  const msg=document.createElement('p');msg.textContent='Share failed: '+e.message;
+  const back=document.createElement('button');back.className='btn btn-secondary';back.textContent='Back to Share Options';back.onclick=cvxRenderShareMenu;
+  body.append(msg,back);
+ }
 }
 function cvxRenderSold(){
  const groups=new Map();
