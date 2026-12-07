@@ -5,7 +5,7 @@ const html=readFileSync('pilot/index.html','utf8');
 const worker=readFileSync('pilot-backend/src/index.js','utf8');
 const scripts=[...html.matchAll(/<script(?:\s[^>]*)?>([\s\S]*?)<\/script>/g)].map(x=>x[1]).filter(Boolean);
 for(const [i,script] of scripts.entries())new vm.Script(script,{filename:'pilot-inline-'+i});
-new vm.Script(worker.replace(/^export default\s*\{/, 'const workerExport = {'),{filename:'cloudflare-worker.js'});
+new vm.Script(worker.replace('export default {', 'const workerExport = {'),{filename:'cloudflare-worker.js'});
 assert.ok(html.includes("const base=location.origin+location.pathname.replace(/\\/+$/, '');"));
 assert.ok(html.includes("const _binCheck = new URLSearchParams(window.location.search).has('share')"));
 assert.ok(html.includes("window.location.search).get('share')"));
