@@ -228,6 +228,78 @@ async function revokeInvite(request, env, origin) {
   const changed = await env.DB.prepare('UPDATE pilot_invites SET active=0 WHERE id=? RETURNING id').bind(id).first();
   return changed ? respond({ ok: true, id }, 200, origin) : problem('Invitation not found', 404, origin);
 }
+
+// Invitation-authenticated, read-only collection sharing; no GitHub token.
+const SHARE_MAX_JSON = 8_000_000;
+const SHARE_CHUNK_SIZE = 100_000;
+const SHARE_LIFETIME_SECONDS = 30 * 24 * 3600;
+const SHARE_FIELDS = ['id','player','sport','year','team','set','cardNum','variation','printRun','condition','grade','certNumber','value','photo'];
+async function ensureShareTables(env) {
+ await env.DB.exec('CREATE TABLE IF NOT EXISTS pilot_shared_collections (id TEXT PRIMARY KEY, invite_hash TEXT NOT NULL, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, chunk_count INTEGER NOT NULL, card_count INTEGER NOT NULL); CREATE INDEX IF NOT EXISTS pilot_shares_by_invite ON pilot_shared_collections(invite_hash, created_at); CREATE TABLE IF NOT EXISTS pilot_shared_chunks (share_id TEXT NOT NULL, seq INTEGER NOT NULL, contents TEXT NOT NULL, PRIMARY KEY (share_id, seq));');
+}
+function safeSharedCards(cards) {
+ if (!Array.isArray(cards) || cards.length > 250) throw Error('Only collections of up to 250 cards can be shared');
+ return cards.map(card => {
+  if (!card || typeof card !== 'object' || Array.isArray(card)) throw Error('Invalid card data');
+  const result = {};
+  for (const field of SHARE_FIELDS) {
+   const value = card[field];
+   if (field === 'photo') {
+    if (value == null || value === '') continue;
+    if (typeof value !== 'string' || value.length > 90_000 || !/^data:image\/(?:jpeg|png|webp);base64,[\w+/]+=*$/.test(value)) throw Error('One card photo is too large or invalid');
+    result.photo = value;
+   } else if (field === 'id') {
+    result.id = Number.isSafeInteger(Number(value)) ? Number(value) : 0;
+   } else if (field === 'value') {
+    if (Number.isFinite(Number(value)) && Number(value) >= 0 && Number(value) <= 100_000_000) result.value = Number(value);
+   } else result[field] = typeof value === 'string' ? value.slice(0, 180) : '';
+  }
+  return result;
+ });
+}
+async function publishShare(request, env, origin) {
+ const inviteHash = await lookupInvite(request, env);
+ if (!inviteHash) return problem('Activate your private Pilot invitation before sharing', 403, origin);
+ const invite = await invitationStatus(env, inviteHash);
+ if (!invite || !invite.active) return problem('Your pilot invitation is not active', 403, origin);
+ let data, cardCount;
+ try {
+  const contentLength = Number(request.headers.get('Content-Length') || 0);
+  if (contentLength > SHARE_MAX_JSON) throw Error('Collection exceeds the 8 MB sharing limit');
+  const body = await request.text();
+  if (body.length > SHARE_MAX_JSON) throw Error('Collection exceeds the 8 MB sharing limit');
+  const cards = safeSharedCards(JSON.parse(body).cards);
+  cardCount = cards.length;
+  data = JSON.stringify(cards);
+  if (data.length > SHARE_MAX_JSON) throw Error('Collection exceeds the 8 MB sharing limit');
+ } catch (e) { return problem(e.message || 'Invalid collection', 400, origin); }
+ try {
+  await ensureShareTables(env);
+  const recent = await env.DB.prepare('SELECT COUNT(*) AS n FROM pilot_shared_collections WHERE invite_hash=? AND created_at > unixepoch()-3600').bind(inviteHash).first();
+  if (recent && recent.n >= 6) return problem('Sharing limit reached. Try again later.', 429, origin);
+  const id = crypto.randomUUID().replace(/-/g, '');
+  const count = Math.ceil(data.length / SHARE_CHUNK_SIZE) || 1;
+  const createdAt = Math.floor(Date.now()/1000), expiresAt = createdAt + SHARE_LIFETIME_SECONDS;
+  const statements = [env.DB.prepare('INSERT INTO pilot_shared_collections (id,invite_hash,created_at,expires_at,chunk_count,card_count) VALUES (?,?,?,?,?,?)').bind(id, inviteHash, createdAt, expiresAt, count, cardCount)];
+  for (let seq=0;seq<count;seq++) statements.push(env.DB.prepare('INSERT INTO pilot_shared_chunks (share_id,seq,contents) VALUES (?,?,?)').bind(id,seq,data.slice(seq*SHARE_CHUNK_SIZE,(seq+1)*SHARE_CHUNK_SIZE)));
+  await env.DB.batch(statements);
+  await env.DB.prepare('DELETE FROM pilot_shared_chunks WHERE share_id IN (SELECT id FROM pilot_shared_collections WHERE expires_at < unixepoch())').run();
+  await env.DB.prepare('DELETE FROM pilot_shared_collections WHERE expires_at < unixepoch()').run();
+  return respond({ok:true,id,cards:cardCount,expiresAt},201,origin);
+ } catch(e) { console.error('Sharing publish failed',e);return problem('Could not generate a share link',503,origin); }
+}
+async function readShare(request, env, origin, id) {
+ if (!/^[a-f0-9]{32}$/.test(id)) return problem('Invalid share link',404,origin);
+ try {
+  await ensureShareTables(env);
+  const row = await env.DB.prepare('SELECT chunk_count,card_count,expires_at FROM pilot_shared_collections WHERE id=? AND expires_at > unixepoch()').bind(id).first();
+  if (!row) return problem('This collection link has expired or is unavailable',404,origin);
+  const pieces = await env.DB.prepare('SELECT seq,contents FROM pilot_shared_chunks WHERE share_id=? ORDER BY seq').bind(id).all();
+  if (pieces.results.length !== row.chunk_count) return problem('Collection is incomplete',503,origin);
+  return respond({ok:true,cards:JSON.parse(pieces.results.map(x=>x.contents).join('')),expiresAt:row.expires_at},200,origin);
+ } catch(e) { console.error('Sharing read failed',e);return problem('Could not open shared collection',503,origin); }
+}
+
 function adminPage() {
   const html = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>CardVault Pilot Manager</title><style>
   :root{font-family:system-ui;color-scheme:dark;background:#101827;color:#eee}body{max-width:640px;margin:auto;padding:18px}
@@ -286,6 +358,8 @@ export default {
         release: 'pilot-admin-auth-check-1'
       }, 200, origin);
       if (!env.DB || !env.ANTHROPIC_API_KEY) return problem('Pilot scanning backend not configured', 503, origin);
+      if (path === '/v1/shares' && request.method === 'POST') return publishShare(request, env, origin);
+      if (path.startsWith('/v1/shares/') && request.method === 'GET') return readShare(request, env, origin, path.slice('/v1/shares/'.length));
       if (path === '/v1/status' && request.method === 'GET') return handleStatus(request, env, origin);
       if (path === '/v1/scan' && request.method === 'POST') return handleScan(request, env, origin);
       if (path.startsWith('/v1/admin/')) {
