@@ -2437,7 +2437,7 @@ async function generateShareLink(){
     });
     const data=await response.json().catch(()=>({}));
     if(!response.ok||!data.ok)throw Error(data.error||'Could not share collection');
-    const base=location.origin+location.pathname.replace(/\/+$/, '');
+    const base=location.origin+location.pathname;
     const url=base+'?share='+data.id;
     body.replaceChildren();
     const para=document.createElement('p');para.textContent='Your read-only link includes '+data.cards+' cards. It expires after 30 days. Purchase costs and private notes are excluded.';
