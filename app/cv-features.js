@@ -324,12 +324,8 @@ function cvxEndPreview(){
 async function cvxGenerateShare(){
  const cards=cvxShareCards();
  if(!cards.length){toast('No cards in this selection','error');return;}
- const invite=(localStorage.getItem('cv_pilot_invite')||'').trim().toUpperCase();
- if(!/^CV-[A-F0-9]{32}$/.test(invite)){
-  toast('Activate your Pilot invitation once in this browser to enable sharing','error');
-  se('share-body').innerHTML='<p class="cvx-mini">Sharing uses your CardVault Pilot invitation. Open Pilot in this same Chrome browser, activate your invitation once, then return here. Your regular collection will not move.</p><button class="btn btn-secondary" onclick="cvxRenderShareMenu()">← Back to Share Options</button>';
-  return;
- }
+ const invite=cvMainShareAccessCode();
+ if(!invite){cvMainShareRequestAccess(cvxGenerateShare);return;}
  const prices=CVX.sharePrices;
  se('share-body').innerHTML='<div class="market-empty">Preparing '+cards.length+' cards and photos…</div>';
  try{
