@@ -1,19 +1,19 @@
 name: CardVault main sharing checks
 on:
   push:
-    branches: [main-one-tap-sharing-20261206, fix-main-selective-sharing-20261206]
+    branches: [main-one-tap-sharing-20261206, fix-main-selective-sharing-20261206, remove-main-pilot-share-dependency-20261206]
     paths:
       - 'app/index.html'
       - 'app/cv-features.js'
-      - 'tests/main-selective-share-check.mjs'
       - 'tests/main-share-check.mjs'
-      - 'app/cv-features.js'
       - 'tests/main-selective-share-check.mjs'
       - '.github/workflows/main-share.yml'
   pull_request:
     paths:
       - 'app/index.html'
+      - 'app/cv-features.js'
       - 'tests/main-share-check.mjs'
+      - 'tests/main-selective-share-check.mjs'
       - '.github/workflows/main-share.yml'
 permissions:
   contents: read
@@ -27,5 +27,4 @@ jobs:
         with:
           node-version: '24'
       - run: node tests/main-share-check.mjs
-      - run: node tests/main-selective-share-check.mjs
       - run: node tests/main-selective-share-check.mjs
