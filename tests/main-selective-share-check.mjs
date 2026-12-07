@@ -9,7 +9,10 @@ assert.ok(s.includes('cvxShareSnapshot(cards,prices)'));
 assert.ok(s.includes("CVX.shareScope==='selected'"));
 assert.ok(s.includes("CVX.shareScope==='player'"));
 assert.ok(s.includes('const prices=CVX.sharePrices'));
-assert.ok(s.includes('cv_pilot_invite'));
+assert.ok(s.includes('cvMainShareAccessCode()'));
+assert.ok(s.includes('cvMainShareRequestAccess(cvxGenerateShare)'));
+assert.ok(!s.includes('Open Pilot in this same Chrome browser'));
+
 assert.ok(s.includes('/v1/shares'));
 assert.ok(s.includes("'?share='+result.id"));
 assert.ok(!s.includes('Add your GitHub Gist token in Settings first'));
