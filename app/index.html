@@ -514,15 +514,9 @@ body{background:var(--bg);color:var(--text);font-family:'DM Sans',sans-serif;min
   <div class="setting-section">
     <div class="setting-section-title">🔗 Share Collection</div>
     <div class="setting-box">
-      <div class="setting-desc">Generates a short link that works in any text message, including iPhone. Uses your existing GitHub account — no new signup.</div>
-      <div class="setting-hint" style="margin-bottom:10px"><strong>One-time setup:</strong> github.com → your profile photo → Settings → Developer settings → Personal access tokens → Tokens (classic) → Generate new token → check only <strong style="color:var(--gold)">gist</strong> → copy it.</div>
-      <div class="form-group"><label class="form-label">GitHub Token</label><input class="form-input" id="gist-input" type="password" placeholder="ghp_..."></div>
-      <div style="display:flex;gap:8px;margin-bottom:10px">
-        <button class="btn btn-primary" style="margin:0;flex:1;padding:11px" onclick="saveKey('gist')">Save Token</button>
-        <button class="btn btn-secondary" style="margin:0;padding:11px 14px" onclick="clearKey('gist')">Clear</button>
-      </div>
-      <div id="gist-status" style="margin-bottom:12px"></div>
-      <button class="btn btn-primary" style="margin:0;width:100%" onclick="openShareModal()">🔗 Generate Share Link</button>
+      <div class="setting-desc">Send cards from your main collection with photos, without an access code, GitHub token, or account setup.</div>
+      <div class="setting-hint" style="margin-bottom:10px">Create a read-only file you can send directly from your phone. The recipient can open it without installing CardVault. This sends an attachment, not a hosted web link.</div>
+      <button class="btn btn-primary" style="margin:0;width:100%" onclick="openShareModal()">📤 Share My Cards</button>
     </div>
   </div>
 
@@ -835,7 +829,7 @@ body{background:var(--bg);color:var(--text);font-family:'DM Sans',sans-serif;min
     </div>
     <div class="sheet-body" id="share-body">
       <div style="font-size:13px;color:var(--text2);margin-bottom:16px;">Generate a read-only link. Purchase prices are hidden from viewers.</div>
-      <button class="btn btn-primary" onclick="generateShareLink()">🔗 Generate Link</button>
+      <button class="btn btn-primary" onclick="generateShareLink()">📤 Share Cards</button>
     </div>
   </div>
 </div>
@@ -2438,65 +2432,9 @@ ${rows}
 }
 
 async function generateShareLink(){
-  const token = getKey('gist');
-  if(!token){
-    se('share-body').innerHTML=`<div style="padding:16px;text-align:center">
-      <div style="font-size:15px;font-weight:600;margin-bottom:8px">🔑 GitHub Token Required</div>
-      <div style="font-size:13px;color:var(--text2);margin-bottom:12px">Add your GitHub token in Settings to generate share links that work in any text message.</div>
-      <button class="btn btn-primary" onclick="closeModal('modal-share');showPage('settings')">Go to Settings →</button>
-    </div>`;
-    return;
-  }
-  se('share-body').innerHTML='<div style="text-align:center;padding:24px;color:var(--muted)">Compressing photos…<br><small>This takes a few seconds</small></div>';
-  try {
-    // Compress photos to ~40KB each before uploading
-    const TARGET = 40 * 1024;
-    const snapshot = await Promise.all(inventory.map(async c => {
-      const card = {...c, cost:undefined};
-      if(card.photo && card.photo.startsWith('data:') && card.photo.length * 0.75 > TARGET) {
-        card.photo = await _compressForShare(card.photo, TARGET);
-      }
-      return card;
-    }));
-
-    se('share-body').innerHTML='<div style="text-align:center;padding:24px;color:var(--muted)">Uploading to GitHub…<br><small>Almost done</small></div>';
-
-    const res = await fetch('https://api.github.com/gists', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Accept': 'application/vnd.github+json',
-        'Authorization': 'Bearer ' + token
-      },
-      body: JSON.stringify({
-        description: 'CardVault shared collection',
-        public: false,
-        files: { 'collection.json': { content: JSON.stringify(snapshot) } }
-      })
-    });
-
-    if(!res.ok){
-      const err = await res.json().catch(()=>({}));
-      throw new Error(err.message || 'GitHub error ' + res.status);
-    }
-
-    const data = await res.json();
-    const gistId = data.id;
-    const base = window.location.protocol + '//' + window.location.host + window.location.pathname.replace(/\/+$/, '');
-    const shareUrl = base + '?gist=' + gistId;
-    const escaped = shareUrl.replace(/'/g,"\\'");
-
-    se('share-body').innerHTML=`
-      <div style="font-size:13px;color:var(--text2);margin-bottom:8px">Your collection is ready to share — <strong>${snapshot.length} cards</strong> with photos.</div>
-      <div style="font-size:11px;color:var(--green);margin-bottom:10px;font-weight:500">✅ ${shareUrl.length} chars — works in any text message</div>
-      <div style="background:var(--bg3);border:1px solid var(--border);border-radius:var(--radius-sm);padding:12px;font-family:'DM Mono',monospace;font-size:13px;color:var(--text2);word-break:break-all;margin-bottom:12px">${shareUrl}</div>
-      <div style="display:flex;gap:8px">
-        <button class="btn btn-primary" style="flex:1;padding:13px" onclick="navigator.clipboard.writeText('${escaped}').then(()=>toast('✅ Copied!','success'))">📋 Copy Link</button>
-        <button class="btn" style="flex:1;padding:13px" onclick="if(navigator.share)navigator.share({url:'${escaped}',title:'My Card Collection'}).catch(()=>{})">↑ Share</button>
-      </div>`;
-  } catch(e) {
-    se('share-body').innerHTML=`<div style="color:var(--red);padding:12px">⚠️ ${e.message}<br><small style="color:var(--muted)">Check your GitHub token in Settings.</small></div>`;
-  }
+  if(typeof cvxGenerateShare==='function')return cvxGenerateShare();
+  const body=se('share-body');
+  body.textContent='Sharing is not ready. Close this screen and reopen Share Collection.';
 }
 
 async function checkSharedView(){
@@ -2579,7 +2517,7 @@ function clearAllData(){
   if(window.ResizeObserver&&cvNav)new ResizeObserver(syncFabPosition).observe(cvNav);
   window.addEventListener('resize',syncFabPosition);
   // Extensions load only after crash recovery and core inventory initialization.
-  const modules=["cv-features.js?v=restore-independent-main-20261206","cv-receipts.js?v=finance-audit-1","cv-grading.js?v=restore-reconcile-v2","cv-dashboard.js?v=dash-clean-v1","cv-insights.js?v=final-audit-v5","cv-editing.js?v=edit-history-v1","cv-export.js?v=csv-export-fixed-v3","cv-import.js?v=pre-release-audit-v4","cv-chase.js?v=chase-photos-v3","cv-pulse.js?v=news-and-release-v2","cv-pulse-tiles.js?v=visual-1","cv-voice.js?v=keyboard-dictation-v3"];
+  const modules=["cv-features.js?v=main-independent-share-v1","cv-receipts.js?v=finance-audit-1","cv-grading.js?v=restore-reconcile-v2","cv-dashboard.js?v=dash-clean-v1","cv-insights.js?v=final-audit-v5","cv-editing.js?v=edit-history-v1","cv-export.js?v=csv-export-fixed-v3","cv-import.js?v=pre-release-audit-v4","cv-chase.js?v=chase-photos-v3","cv-pulse.js?v=news-and-release-v2","cv-pulse-tiles.js?v=visual-1","cv-voice.js?v=keyboard-dictation-v3"];
   for(const path of modules){
     await new Promise((resolve,reject)=>{
       const script=document.createElement('script');script.src=path;script.onload=resolve;script.onerror=()=>reject(Error('Could not load '+path));
